@@ -1,0 +1,83 @@
+# =============================================================================
+# Render blueprint — the backend half of a Vercel deployment.
+#
+# The NestJS gateway needs a persistent Node process (WebSockets, in-process
+# cron, in-memory stroke state), which Vercel Functions cannot provide. This
+# blueprint stands up that half; the Next.js client goes to Vercel and points at
+# the URL this produces.
+#
+# Render is used here because it supports WebSockets and long-running processes
+# on a free tier. Railway, Fly.io, DigitalOcean App Platform and AWS App Runner
+# are all equivalent for this purpose — see DEPLOYMENT.md.
+#
+#   render.com → New → Blueprint → point at this repository
+# =============================================================================
+
+services:
+  - type: web
+    name: drawboard-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    # Target the production stage explicitly; the Dockerfile also defines a
+    # `development` stage that would otherwise be ambiguous.
+    dockerCommand: sh -c "npx prisma migrate deploy && node dist/main.js"
+    plan: starter
+    region: oregon
+    healthCheckPath: /health/ready
+    autoDeploy: true
+
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+
+      # Injected from the managed database below.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: drawboard-postgres
+          property: connectionString
+
+      # Injected from the managed Redis instance. Remove this and the keyvalue
+      # service if running a single replica.
+      - key: REDIS_URL
+        fromService:
+          name: drawboard-redis
+          type: keyvalue
+          property: connectionString
+
+      # Generated once by Render and kept stable across deploys. Rotating it
+      # invalidates every issued identity token.
+      - key: JWT_SECRET
+        generateValue: true
+
+      # MUST be set to the Vercel deployment origin, or the browser's CORS
+      # preflight and the Socket.IO handshake will both be rejected.
+      - key: CLIENT_URL
+        sync: false
+
+      - key: SWAGGER_ENABLED
+        value: false
+      - key: LOG_LEVEL
+        value: info
+      - key: ROOM_EXPIRATION_MINUTES
+        value: 30
+      - key: SNAPSHOT_INTERVAL_MINUTES
+        value: 5
+
+  - type: keyvalue
+    name: drawboard-redis
+    plan: starter
+    region: oregon
+    # Socket.IO only republishes live broadcasts through Redis; nothing durable
+    # is stored, so evicting under pressure is safe.
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
+
+databases:
+  - name: drawboard-postgres
+    databaseName: drawboard
+    user: drawboard
+    plan: basic-256mb
+    region: oregon

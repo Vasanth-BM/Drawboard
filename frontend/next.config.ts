@@ -3,10 +3,14 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   reactStrictMode: true,
 
-  // Emits a self-contained server bundle with only the modules actually
-  // imported, which is what keeps the production image small enough to be worth
-  // shipping (~200 MB with node_modules, ~40 MB standalone).
-  output: 'standalone',
+  // Standalone output emits a self-contained server bundle containing only the
+  // modules actually imported — what keeps the Docker image at ~40 MB rather
+  // than ~400 MB.
+  //
+  // Enabled only for container builds. Vercel does its own output tracing and
+  // ignores `.next/standalone`, so leaving this on there just makes every build
+  // slower for a directory nothing reads.
+  output: process.env.DOCKER_BUILD === '1' ? 'standalone' : undefined,
 
   poweredByHeader: false,
   compress: true,

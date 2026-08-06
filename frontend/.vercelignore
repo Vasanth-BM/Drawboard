@@ -1,0 +1,11 @@
+# Vercel builds from source; these are local or container artefacts.
+node_modules
+.next
+out
+coverage
+Dockerfile
+.dockerignore
+.env
+.env.local
+.env.*.local
+*.log

@@ -34,6 +34,10 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_SOCKET_URL=$NEXT_PUBLIC_SOCKET_URL \
     NEXT_TELEMETRY_DISABLED=1
 
+# Switches next.config.ts to `output: 'standalone'`, which the runtime stage
+# copies. Without it there is no `.next/standalone` directory to copy.
+ENV DOCKER_BUILD=1
+
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 

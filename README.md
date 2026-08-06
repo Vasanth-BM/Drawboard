@@ -31,6 +31,8 @@ Built with **Next.js 15 · React 19 · Fabric.js · Zustand** on the client and
 For the *why* behind each design decision — the synchronisation model, the
 undo/redo algorithm, the rendering pipeline — see **[DOCUMENTATION.md](./DOCUMENTATION.md)**.
 
+For hosting (Vercel + a persistent backend host), see **[DEPLOYMENT.md](./DEPLOYMENT.md)**.
+
 ---
 
 ## Features
@@ -645,6 +647,10 @@ npm run test:watch
 ---
 
 ## Production deployment
+
+> **Deploying to Vercel?** The frontend deploys there cleanly; the backend
+> cannot (Vercel Functions cannot host a WebSocket server or in-process cron).
+> See **[DEPLOYMENT.md](./DEPLOYMENT.md)** for the split-deployment guide.
 
 ### Docker Compose
 
