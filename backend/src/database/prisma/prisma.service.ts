@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { Logger } from 'winston';
 
@@ -7,6 +8,15 @@ import { AppConfigService } from '../../config/app-config.service';
 
 /** Queries slower than this are surfaced as a performance warning. */
 const SLOW_QUERY_THRESHOLD_MS = 300;
+
+/**
+ * Connection pool size.
+ *
+ * Sized against Postgres' default `max_connections` of 100, leaving headroom
+ * for migrations, psql sessions and a few replicas. Raise it in tandem with the
+ * database's own limit, never past it.
+ */
+const DATABASE_POOL_SIZE = 10;
 
 /** Transient Postgres/Prisma failures that are safe to retry. */
 const RETRYABLE_PRISMA_CODES = new Set([
@@ -37,7 +47,16 @@ export class PrismaService
     @Inject(WINSTON_MODULE_PROVIDER) private readonly logger: Logger,
   ) {
     super({
-      datasources: { db: { url: config.database.url } },
+      // Prisma 7 replaced the `datasources` option with driver adapters: the
+      // client no longer owns a connection, it borrows a `pg` pool. That is why
+      // the pool is sized here — these limits belong to the application, not to
+      // the schema.
+      adapter: new PrismaPg({
+        connectionString: config.database.url,
+        max: DATABASE_POOL_SIZE,
+        connectionTimeoutMillis: 10_000,
+        idleTimeoutMillis: 30_000,
+      }),
       errorFormat: config.isProduction ? 'minimal' : 'pretty',
       log: [
         { emit: 'event', level: 'query' },

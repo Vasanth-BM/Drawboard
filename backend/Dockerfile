@@ -20,6 +20,7 @@ RUN apk add --no-cache openssl
 # dependencies actually change, not on every code edit.
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
+COPY prisma.config.ts tsconfig.json ./
 
 RUN npm ci --omit=dev --ignore-scripts \
     && npx prisma generate \
@@ -38,6 +39,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 
 COPY prisma ./prisma
+COPY prisma.config.ts tsconfig.json ./
 RUN npx prisma generate
 
 COPY tsconfig*.json nest-cli.json ./
@@ -63,7 +65,8 @@ ENV NODE_ENV=production \
 COPY --from=deps    /app/node_modules ./node_modules
 COPY --from=build   /app/dist         ./dist
 COPY --chown=node:node prisma         ./prisma
-COPY package.json ./
+# `migrate deploy` runs at container start and reads its URL from this config.
+COPY prisma.config.ts tsconfig.json package.json ./
 
 # Never run as root. The `node` user ships with the base image.
 USER node
@@ -95,6 +98,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY prisma ./prisma
+COPY prisma.config.ts tsconfig.json ./
 RUN npx prisma generate
 
 COPY . .
