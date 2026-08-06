@@ -48,7 +48,38 @@ COPY src ./src
 RUN npm run build
 
 # -----------------------------------------------------------------------------
-# 3. production — runtime only
+# 3. development — hot reload, full toolchain
+# -----------------------------------------------------------------------------
+FROM node:22-alpine AS development
+
+WORKDIR /app
+
+RUN apk add --no-cache openssl tini
+
+ENV NODE_ENV=development
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY prisma ./prisma
+COPY prisma.config.ts tsconfig.json ./
+RUN npx prisma generate
+
+COPY . .
+
+EXPOSE 4000 9229
+
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["npm", "run", "start:dev"]
+
+# -----------------------------------------------------------------------------
+# 4. production — runtime only
+#
+# MUST REMAIN THE LAST STAGE. `docker build` with no `--target` builds whichever
+# stage comes last, and several hosts (Render blueprints, for one) provide no
+# way to specify a target. With `development` last, those platforms silently
+# deploy `nest start --watch`, which recompiles TypeScript in-process and dies
+# with a heap OOM on a small instance.
 # -----------------------------------------------------------------------------
 FROM node:22-alpine AS production
 
@@ -82,28 +113,3 @@ ENTRYPOINT ["/sbin/tini", "--"]
 # not reachable during a build, and a rolling deploy needs the schema applied
 # before the new code serves traffic.
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]
-
-# -----------------------------------------------------------------------------
-# 4. development — hot reload, full toolchain
-# -----------------------------------------------------------------------------
-FROM node:22-alpine AS development
-
-WORKDIR /app
-
-RUN apk add --no-cache openssl tini
-
-ENV NODE_ENV=development
-
-COPY package.json package-lock.json ./
-RUN npm ci
-
-COPY prisma ./prisma
-COPY prisma.config.ts tsconfig.json ./
-RUN npx prisma generate
-
-COPY . .
-
-EXPOSE 4000 9229
-
-ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["npm", "run", "start:dev"]

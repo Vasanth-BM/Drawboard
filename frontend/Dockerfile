@@ -44,7 +44,33 @@ COPY . .
 RUN npm run build
 
 # -----------------------------------------------------------------------------
-# 3. production
+# 3. development
+# -----------------------------------------------------------------------------
+FROM node:22-alpine AS development
+
+WORKDIR /app
+
+RUN apk add --no-cache tini
+
+ENV NODE_ENV=development \
+    NEXT_TELEMETRY_DISABLED=1
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+
+EXPOSE 3000
+
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["npm", "run", "dev"]
+
+# -----------------------------------------------------------------------------
+# 4. production
+#
+# MUST REMAIN THE LAST STAGE — see the note in backend/Dockerfile. A build with
+# no `--target` takes the last stage, and shipping the dev server to production
+# is both slow and unstable.
 # -----------------------------------------------------------------------------
 FROM node:22-alpine AS production
 
@@ -71,25 +97,3 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
 
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "server.js"]
-
-# -----------------------------------------------------------------------------
-# 4. development
-# -----------------------------------------------------------------------------
-FROM node:22-alpine AS development
-
-WORKDIR /app
-
-RUN apk add --no-cache tini
-
-ENV NODE_ENV=development \
-    NEXT_TELEMETRY_DISABLED=1
-
-COPY package.json package-lock.json ./
-RUN npm ci
-
-COPY . .
-
-EXPOSE 3000
-
-ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["npm", "run", "dev"]
