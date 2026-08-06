@@ -1,0 +1,261 @@
+// =============================================================================
+// DrawBoard — Prisma schema
+// -----------------------------------------------------------------------------
+// Design notes
+//  * Every model uses a UUID primary key (`@db.Uuid`) so that identifiers can be
+//    generated client-side (optimistic UI) without a round trip to the database.
+//  * `createdAt` / `updatedAt` on every model.
+//  * Soft delete (`deletedAt`) is used wherever history matters: users, rooms and
+//    strokes. Undo/redo is implemented as a soft delete + restore on `Stroke`,
+//    which makes it durable across reconnects and server restarts.
+//  * Stroke geometry is stored as a compact flat JSONB array on `Stroke.points`
+//    (`[x0, y0, p0, x1, y1, p1, ...]`). This is the hot read path: a room replay
+//    fetches a few hundred rows instead of a few hundred thousand. The
+//    normalized `StrokePoint` projection is written asynchronously and only when
+//    `STROKE_POINT_NORMALIZATION=true` — it exists for analytics / exports, and
+//    is never used to render a board.
+//  * `Room.strokeSequence` is a per-room monotonic counter used to order strokes
+//    and to compute deltas ("give me everything after sequence N"). It is
+//    incremented atomically by the database, never by the application.
+// =============================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  binaryTargets   = ["native", "linux-musl-openssl-3.0.x"]
+  previewFeatures = []
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum ParticipantRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum DrawingTool {
+  PENCIL
+  ERASER
+  HIGHLIGHTER
+}
+
+enum RoomVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+/// Why a stroke was soft deleted. Undo/redo needs this: only a stroke removed
+/// by UNDO may be resurrected by REDO — resurrecting something a *different*
+/// user erased would silently reverse their action.
+enum StrokeDeletionReason {
+  UNDO
+  ERASE
+  CLEAR
+}
+
+// -----------------------------------------------------------------------------
+// User
+// -----------------------------------------------------------------------------
+
+model User {
+  id          String  @id @default(uuid()) @db.Uuid
+  displayName String  @map("display_name") @db.VarChar(64)
+  email       String? @unique @db.VarChar(255)
+  /// Presence colour (hex, e.g. `#4F46E5`) used for cursors and avatars.
+  color       String  @default("#4F46E5") @map("color") @db.VarChar(9)
+  isAnonymous Boolean @default(true) @map("is_anonymous")
+
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  ownedRooms   Room[]            @relation("RoomOwner")
+  participants RoomParticipant[]
+  strokes      Stroke[]
+
+  @@index([deletedAt])
+  @@index([lastSeenAt])
+  @@index([isAnonymous, lastSeenAt])
+  @@map("users")
+}
+
+// -----------------------------------------------------------------------------
+// Room
+// -----------------------------------------------------------------------------
+
+model Room {
+  id   String @id @default(uuid()) @db.Uuid
+  /// Human friendly join code: 6–8 uppercase alphanumerics, e.g. `AB12CD`.
+  code String @unique @db.VarChar(8)
+  name String @db.VarChar(80)
+
+  visibility      RoomVisibility @default(PUBLIC)
+  /// Argon2/bcrypt-style hash. `null` when the room is not password protected.
+  passwordHash    String?        @map("password_hash") @db.VarChar(255)
+  maxParticipants Int            @default(50) @map("max_participants")
+
+  ownerId String? @map("owner_id") @db.Uuid
+  owner   User?   @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+
+  /// Monotonic per-room stroke counter. Incremented atomically by the database.
+  strokeSequence Int      @default(0) @map("stroke_sequence")
+  lastActivityAt DateTime @default(now()) @map("last_activity_at") @db.Timestamptz(3)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  participants RoomParticipant[]
+  strokes      Stroke[]
+  snapshots    RoomSnapshot[]
+
+  @@index([lastActivityAt])
+  @@index([deletedAt])
+  @@index([ownerId])
+  @@index([deletedAt, lastActivityAt])
+  @@map("rooms")
+}
+
+// -----------------------------------------------------------------------------
+// RoomParticipant — membership + live presence
+// -----------------------------------------------------------------------------
+
+model RoomParticipant {
+  id String @id @default(uuid()) @db.Uuid
+
+  roomId String @map("room_id") @db.Uuid
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  userId String @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  role ParticipantRole @default(EDITOR)
+
+  /// Current socket id while connected; `null` once disconnected.
+  socketId String?   @map("socket_id") @db.VarChar(64)
+  isActive Boolean   @default(true) @map("is_active")
+  joinedAt DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+  leftAt   DateTime? @map("left_at") @db.Timestamptz(3)
+
+  /// Last known cursor position in board (world) coordinates.
+  cursorX Float? @map("cursor_x")
+  cursorY Float? @map("cursor_y")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([roomId, userId])
+  @@index([roomId, isActive])
+  @@index([userId])
+  @@index([socketId])
+  @@map("room_participants")
+}
+
+// -----------------------------------------------------------------------------
+// Stroke — the unit of drawing. Never an image, always vector input.
+// -----------------------------------------------------------------------------
+
+model Stroke {
+  id String @id @default(uuid()) @db.Uuid
+
+  roomId String @map("room_id") @db.Uuid
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  userId String @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tool      DrawingTool
+  color     String      @db.VarChar(9)
+  brushSize Float       @map("brush_size")
+  opacity   Float       @default(1)
+
+  /// Per-room ordering. Unique so replay is deterministic.
+  sequence   Int @map("sequence")
+  pointCount Int @map("point_count")
+
+  /// Flat `[x, y, pressure, ...]` triples in board (world) coordinates.
+  points Json @db.JsonB
+
+  /// Axis aligned bounding box — enables viewport culling and hit testing in SQL.
+  minX Float @map("min_x")
+  minY Float @map("min_y")
+  maxX Float @map("max_x")
+  maxY Float @map("max_y")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Soft delete. Set by undo / erase / clear-board, cleared by redo.
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  /// Discriminates the soft delete. `null` while the stroke is visible.
+  deletionReason StrokeDeletionReason? @map("deletion_reason")
+
+  normalizedPoints StrokePoint[]
+
+  @@unique([roomId, sequence])
+  @@index([roomId, sequence])
+  @@index([roomId, deletedAt, sequence])
+  @@index([roomId, userId, deletedAt])
+  /// Drives the redo lookup: "my most recently undone stroke in this room".
+  @@index([roomId, userId, deletionReason, sequence])
+  @@index([userId])
+  @@map("strokes")
+}
+
+// -----------------------------------------------------------------------------
+// StrokePoint — optional normalized projection (analytics / export only).
+// Written when STROKE_POINT_NORMALIZATION=true. Not on the render path.
+// -----------------------------------------------------------------------------
+
+model StrokePoint {
+  id String @id @default(uuid()) @db.Uuid
+
+  strokeId String @map("stroke_id") @db.Uuid
+  stroke   Stroke @relation(fields: [strokeId], references: [id], onDelete: Cascade)
+
+  idx      Int   @map("idx")
+  x        Float
+  y        Float
+  pressure Float @default(0.5)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([strokeId, idx])
+  @@index([strokeId])
+  @@map("stroke_points")
+}
+
+// -----------------------------------------------------------------------------
+// RoomSnapshot — periodic compaction so late joiners replay O(1) rows.
+// -----------------------------------------------------------------------------
+
+model RoomSnapshot {
+  id String @id @default(uuid()) @db.Uuid
+
+  roomId String @map("room_id") @db.Uuid
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  /// Snapshot contains every visible stroke with `sequence <= sequence`.
+  sequence    Int  @map("sequence")
+  strokeCount Int  @map("stroke_count")
+  sizeBytes   Int  @map("size_bytes")
+  /// Serialized `SerializedStroke[]`.
+  payload     Json @db.JsonB
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  @@unique([roomId, sequence])
+  @@index([roomId, createdAt])
+  @@index([roomId, deletedAt, sequence])
+  @@map("room_snapshots")
+}

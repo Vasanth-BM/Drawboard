@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+logs
+.env
+.env.local
+.env.*.local
+*.log
+.git
+.gitignore
+Dockerfile
+.dockerignore
+test
+*.spec.ts

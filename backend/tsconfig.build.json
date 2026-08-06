@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  // `rootDir` is pinned so the emitted layout is always `dist/main.js` rather
+  // than shifting to `dist/src/main.js` depending on which files happen to be
+  // included — the production start script and Dockerfile both rely on it.
+  "compilerOptions": {
+    "rootDir": "./src"
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "test", "dist", "**/*spec.ts", "prisma"]
+}

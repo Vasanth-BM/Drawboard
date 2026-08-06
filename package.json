@@ -1,0 +1,42 @@
+{
+  "name": "drawboard",
+  "version": "1.0.0",
+  "description": "Real-time collaborative drawing board — Next.js 15 + NestJS + Socket.IO + Prisma + PostgreSQL",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "sync:contract": "node scripts/sync-contract.mjs",
+    "check:contract": "node scripts/sync-contract.mjs --check",
+
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+
+    "dev:backend": "npm --prefix backend run start:dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm run build:backend && npm run build:frontend",
+
+    "test:backend": "npm --prefix backend test",
+    "test:e2e": "npm --prefix backend run test:e2e",
+    "test": "npm run test:backend",
+
+    "lint": "npm --prefix backend run lint",
+    "typecheck": "npm --prefix backend exec tsc -- -p tsconfig.build.json --noEmit && npm --prefix frontend run typecheck",
+
+    "db:migrate": "npm --prefix backend run prisma:migrate:dev",
+    "db:deploy": "npm --prefix backend run prisma:migrate:deploy",
+    "db:seed": "npm --prefix backend run prisma:seed",
+    "db:studio": "npm --prefix backend run prisma:studio",
+    "db:reset": "npm --prefix backend run db:reset",
+
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f backend frontend"
+  }
+}

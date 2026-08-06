@@ -1,0 +1,124 @@
+name: drawboard
+
+services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL — system of record for rooms, participants, strokes and snapshots
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: drawboard-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-drawboard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drawboard}
+      POSTGRES_DB: ${POSTGRES_DB:-drawboard}
+      # Checksums catch silent corruption early; cheap on modern hardware.
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # `-d`/`-U` are required: without them pg_isready checks the wrong database
+      # and reports healthy before the application database exists.
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-drawboard} -d ${POSTGRES_DB:-drawboard}']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks: [drawboard]
+
+  # ---------------------------------------------------------------------------
+  # Redis — Socket.IO adapter, so the gateway can run more than one replica
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: drawboard-redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'no', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks: [drawboard]
+
+  # ---------------------------------------------------------------------------
+  # NestJS API + Socket.IO gateway
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: drawboard-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-drawboard}:${POSTGRES_PASSWORD:-drawboard}@postgres:5432/${POSTGRES_DB:-drawboard}?schema=public&connection_limit=10&pool_timeout=20
+      REDIS_URL: redis://redis:6379
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+      JWT_SECRET: ${JWT_SECRET:-please-change-this-secret-to-something-long-and-random}
+      ROOM_EXPIRATION_MINUTES: ${ROOM_EXPIRATION_MINUTES:-30}
+      SNAPSHOT_INTERVAL_MINUTES: ${SNAPSHOT_INTERVAL_MINUTES:-5}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - '${BACKEND_PORT:-4000}:4000'
+    healthcheck:
+      test: ['CMD', 'node', 'dist/health-check.js']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [drawboard]
+
+  # ---------------------------------------------------------------------------
+  # Next.js client
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: production
+      args:
+        # Next.js inlines NEXT_PUBLIC_* at build time, so these must be build
+        # args — setting them only as runtime env would leave the bundle
+        # pointing at the development defaults.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
+        NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:-http://localhost:4000}
+    container_name: drawboard-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+    ports:
+      - '${FRONTEND_PORT:-3000}:3000'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [drawboard]
+
+volumes:
+  postgres-data:
+    driver: local
+
+networks:
+  drawboard:
+    driver: bridge
