@@ -19,9 +19,12 @@ services:
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    # Target the production stage explicitly; the Dockerfile also defines a
-    # `development` stage that would otherwise be ambiguous.
+    # Render offers no way to select a build target, so it builds the LAST stage
+    # in the Dockerfile — which is why `production` must stay last there. This
+    # command mirrors that stage's CMD so the intent is visible here too.
     dockerCommand: sh -c "npx prisma migrate deploy && node dist/main.js"
+    # The free tier idles after ~15 minutes and drops WebSocket connections when
+    # it does. `starter` is the realistic minimum for a live board.
     plan: starter
     region: oregon
     healthCheckPath: /health/ready

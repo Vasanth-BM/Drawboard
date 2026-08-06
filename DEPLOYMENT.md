@@ -197,6 +197,42 @@ For many rotating previews, either add a wildcard-aware origin check in
 
 ---
 
+## "JavaScript heap out of memory" / "No open ports detected"
+
+If your deploy log opens with this:
+
+```
+> nest start --watch
+[12:44:24 PM] Starting compilation in watch mode...
+==> No open ports detected, continuing to scan...
+FATAL ERROR: Ineffective mark-compacts near heap limit — JavaScript heap out of memory
+==> Exited with status 134
+```
+
+…the platform built the **development** stage of the Dockerfile, not production.
+
+`docker build` with no `--target` builds whichever stage comes **last**, and
+several hosts — Render blueprints among them — give you no way to choose one.
+The dev stage runs `nest start --watch`, which keeps the TypeScript compiler
+resident and recompiles in-process; on a 512 MB instance that exhausts the heap
+before the server ever binds a port, which is also why the port scan fails.
+
+**This repository is already arranged so the default target is correct**:
+`production` is the last stage in both Dockerfiles, and both carry a comment
+saying it must stay that way. If you reorder them, this breaks again.
+
+Verify any image before trusting it:
+
+```bash
+docker build -t check ./backend          # deliberately no --target
+docker inspect --format='{{json .Config.Cmd}}' check
+# ["sh","-c","npx prisma migrate deploy && node dist/main.js"]   ← correct
+# ["npm","run","start:dev"]                                      ← wrong stage
+```
+
+For reference, the production image idles at roughly **140 MB of 512 MB**, so
+memory is not tight once the right stage is running.
+
 ## Other things that will bite you
 
 ### Free tiers sleep
