@@ -19,14 +19,19 @@ import { defineConfig } from 'prisma/config';
  * automatically — without it, `process.env.DATABASE_URL` would be undefined for
  * every CLI command.
  */
-const databaseUrl = process.env.DATABASE_URL;
+const isGenerate = process.argv.includes('generate');
+let databaseUrl = process.env.DATABASE_URL;
 
 if (!databaseUrl) {
-  throw new Error(
-    'DATABASE_URL is not set.\n' +
-      'Locally: copy backend/.env.example to backend/.env.\n' +
-      'Deployed: set it in your platform dashboard (Render/Railway/Fly).',
-  );
+  if (isGenerate) {
+    databaseUrl = 'postgresql://placeholder:placeholder@localhost:5432/placeholder';
+  } else {
+    throw new Error(
+      'DATABASE_URL is not set.\n' +
+        'Locally: copy backend/.env.example to backend/.env.\n' +
+        'Deployed: set it in your platform dashboard (Render/Railway/Fly).',
+    );
+  }
 }
 
 /**
@@ -40,7 +45,7 @@ if (!databaseUrl) {
  * Deliberately scoped to production so Docker Compose, where the host really is
  * a sibling container, and local development are both unaffected.
  */
-if (process.env.NODE_ENV === 'production' && /(?:localhost|127\.0\.0\.1)/.test(databaseUrl)) {
+if (!isGenerate && process.env.NODE_ENV === 'production' && /(?:localhost|127\.0\.0\.1)/.test(databaseUrl)) {
   throw new Error(
     `DATABASE_URL points at localhost but NODE_ENV=production.\n` +
       `A deployed container cannot reach your machine's database.\n` +

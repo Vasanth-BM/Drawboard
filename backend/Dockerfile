@@ -19,12 +19,11 @@ RUN apk add --no-cache openssl
 # Copy manifests before source: this layer is cached and only invalidated when
 # dependencies actually change, not on every code edit.
 COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+
 COPY prisma ./prisma
 COPY prisma.config.ts tsconfig.json ./
-
-RUN npm ci --omit=dev --ignore-scripts \
-    && npx prisma generate \
-    && npm cache clean --force
+RUN npx prisma generate
 
 # -----------------------------------------------------------------------------
 # 2. build — full toolchain, compiles TypeScript

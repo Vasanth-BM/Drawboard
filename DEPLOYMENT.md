@@ -233,6 +233,68 @@ docker inspect --format='{{json .Config.Cmd}}' check
 For reference, the production image idles at roughly **140 MB of 512 MB**, so
 memory is not tight once the right stage is running.
 
+## "P1001: Can't reach database server at `localhost:5433`"
+
+```
+Datasource "db": PostgreSQL database "drawboard" at "localhost:5433"
+Error: P1001: Can't reach database server at `localhost:5433`
+==> Exited with status 1
+```
+
+`DATABASE_URL` is still your **local** value. Inside a container `localhost` is
+that container — there is no database there, and it can never reach the one on
+your laptop.
+
+`prisma.config.ts` now catches this before Prisma does and says so plainly:
+
+```
+DATABASE_URL points at localhost but NODE_ENV=production.
+A deployed container cannot reach your machine's database.
+Use the platform's internal connection string instead — on Render that is
+the "Internal Database URL" of the managed Postgres instance.
+```
+
+### The fix on Render
+
+1. **Dashboard → your Postgres instance → Connections.**
+2. Copy the **Internal Database URL** — *not* the external one. The internal
+   address resolves only between services in the same region and needs no SSL
+   round trip, so it is both faster and the one that works from your API.
+3. **Dashboard → drawboard-api → Environment**, set `DATABASE_URL` to it.
+4. Save. Render redeploys automatically.
+
+If you deployed via `render.yaml`, this is wired for you and should never have
+been wrong:
+
+```yaml
+- key: DATABASE_URL
+  fromDatabase:
+    name: drawboard-postgres
+    property: connectionString
+```
+
+Seeing the local value instead means the service was created **manually** rather
+than from the blueprint. Either set the variable by hand as above, or delete the
+service and re-create it via **New → Blueprint** so the wiring is declarative.
+
+### On other platforms
+
+| Platform | Use |
+|---|---|
+| Railway | `${{Postgres.DATABASE_URL}}` — a reference, not a pasted string |
+| Fly.io | `fly postgres attach <db>` sets `DATABASE_URL` for you |
+| Neon / Supabase | The **pooled** connection string, with `?sslmode=require` |
+
+### Sanity check before redeploying
+
+The URL host should be a service name or managed hostname — never `localhost`:
+
+```
+✅ postgresql://user:pass@dpg-abc123-a.oregon-postgres.render.com/drawboard
+✅ postgresql://user:pass@drawboard-postgres:5432/drawboard        (compose)
+❌ postgresql://drawboard:drawboard@localhost:5433/drawboard       (your laptop)
+```
+
 ## Other things that will bite you
 
 ### Free tiers sleep
