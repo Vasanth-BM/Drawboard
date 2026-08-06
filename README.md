@@ -127,8 +127,9 @@ Controllers / Gateway   ← transport only: validate, delegate, broadcast
 ```
 drawboard/
 ├── backend/
+│   ├── prisma.config.ts           # Prisma 7 CLI config (holds DATABASE_URL)
 │   ├── prisma/
-│   │   ├── schema.prisma          # models, enums, indexes
+│   │   ├── schema.prisma          # models, enums, indexes (no connection URL)
 │   │   ├── migrations/            # generated SQL migrations
 │   │   └── seed.ts                # demo board for development
 │   ├── src/
@@ -389,12 +390,49 @@ const room = await tx.room.update({
 });
 ```
 
+### Prisma 7 configuration
+
+This project targets **Prisma 7**, which moved the connection URL out of
+`schema.prisma`:
+
+* `prisma.config.ts` supplies the URL to the **CLI** (migrate, studio, seed).
+* The **runtime** client connects through a `pg` driver adapter in
+  `PrismaService`.
+
+```ts
+// prisma/schema.prisma — no `url` here any more
+datasource db {
+  provider = "postgresql"
+}
+```
+
+```ts
+// prisma.config.ts — CLI only
+export default defineConfig({
+  schema: 'prisma/schema.prisma',
+  migrations: { path: 'prisma/migrations', seed: 'ts-node prisma/seed.ts' },
+  datasource: { url: process.env.DATABASE_URL as string },
+});
+```
+
+```ts
+// src/database/prisma/prisma.service.ts — runtime
+super({
+  adapter: new PrismaPg({ connectionString: config.database.url, max: 10 }),
+  // …
+});
+```
+
+`DATABASE_URL` is therefore still required at runtime — it is simply consumed by
+the adapter instead of by the schema.
+
 ### Migrations
 
 ```bash
 npm run prisma:migrate:dev      # create + apply (development)
 npm run prisma:migrate:deploy   # apply only (production; runs on container start)
 npm run prisma:studio           # browse the data
+npm run prisma:seed             # demo board at code DEMO24
 npm run db:reset                # drop and recreate — destroys all data
 ```
 
@@ -719,11 +757,36 @@ clearing site data starts a new identity.
 </details>
 
 <details>
-<summary><b>`prisma generate` fails in Docker</b></summary>
+<summary><b>Your editor underlines <code>url</code> in schema.prisma</b></summary>
 
-Alpine needs `openssl` for the Prisma query engine; it is installed in every
-stage of the backend Dockerfile. If you changed the base image, add it back, and
-keep `binaryTargets` in `schema.prisma` including `linux-musl-openssl-3.0.x`.
+You are on Prisma 6. This project targets **Prisma 7**, which removed `url` from
+the datasource block — the URL now lives in `prisma.config.ts` and reaches the
+runtime through a driver adapter. Run `npm install` in `backend/` to pick up
+Prisma 7, then `npx prisma validate` to confirm.
+</details>
+
+<details>
+<summary><b>"PrismaClient was instantiated without any options"</b></summary>
+
+Prisma 7 requires a driver adapter. Any script constructing its own client (a
+one-off migration script, a custom seed) must pass one:
+
+```ts
+import { PrismaPg } from '@prisma/adapter-pg';
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
+```
+</details>
+
+<details>
+<summary><b>`prisma generate` or `migrate deploy` fails in Docker</b></summary>
+
+Two requirements: Alpine needs `openssl` (installed in every stage of the
+backend Dockerfile), and `prisma.config.ts` must be present in any stage that
+runs a Prisma command — including the production stage, because migrations are
+applied at container start. The Prisma CLI is a **runtime** dependency for that
+reason, not a dev one.
 </details>
 
 <details>

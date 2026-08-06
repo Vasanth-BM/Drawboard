@@ -9,9 +9,16 @@
  *
  * Idempotent: re-running replaces the demo room rather than accumulating copies.
  */
+import 'dotenv/config';
+
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@prisma/client';
 
-const prisma = new PrismaClient();
+// Prisma 7 connects through a driver adapter rather than a URL in the schema.
+// The seed runs as a standalone script outside Nest, so it builds its own.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
 
 const DEMO_CODE = 'DEMO24';
 

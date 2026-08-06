@@ -269,6 +269,52 @@ export const computeBounds = (points: StrokePointData[]): StrokeBounds => {
 };
 ```
 
+### Prisma 7: config file + driver adapter
+
+Prisma 7 removed the connection URL from `schema.prisma`. The schema is now pure
+structure — safe to commit, safe to read, environment-free:
+
+```prisma
+datasource db {
+  provider = "postgresql"
+}
+```
+
+The URL reaches the two consumers separately:
+
+```ts
+// prisma.config.ts — the CLI (migrate, studio, seed)
+export default defineConfig({
+  schema: 'prisma/schema.prisma',
+  migrations: { path: 'prisma/migrations', seed: 'ts-node prisma/seed.ts' },
+  datasource: { url: process.env.DATABASE_URL as string },
+});
+```
+
+```ts
+// PrismaService — the running application, via a pg driver adapter
+super({
+  adapter: new PrismaPg({
+    connectionString: config.database.url,
+    max: DATABASE_POOL_SIZE,          // pool sizing now belongs to the app
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+  }),
+  // …
+});
+```
+
+The adapter model is an improvement worth noting: connection pooling is now
+configured in application code, next to everything else that governs runtime
+behaviour, rather than being buried in a URL query string.
+
+Two operational consequences:
+
+* Any standalone script that builds its own client (the seed, a one-off
+  migration) must pass an adapter too — a bare `new PrismaClient()` now throws.
+* `prisma.config.ts` must ship in the production image, because migrations run
+  at container start. The Prisma CLI is therefore a **runtime** dependency.
+
 ### The sequence counter
 
 `Room.strokeSequence` gives every stroke a deterministic per-room order. It is
