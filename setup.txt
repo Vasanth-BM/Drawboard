@@ -1,0 +1,86 @@
+Here is the complete, step-by-step lifecycle for running this project locally from scratch, based on the project's setup scripts and architecture.
+
+### Prerequisites
+Before you start, make sure you have installed:
+- **Node.js** (v20.11 or higher)
+- **Docker Desktop** (needed for the PostgreSQL database and Redis)
+
+---
+
+Step 1: Clone and Install
+First, clone the repository and install the dependencies for both the frontend and backend.
+
+
+ 1. Clone the repository and enter the directory
+git clone <repository-url> drawboard
+cd drawboard
+
+ 2. Install dependencies for both backend and frontend in one command
+npm run install:all
+
+
+ Step 2: Set up Environment Variables
+The project requires `.env` files in three places to run. You can copy them from the provided example files.
+
+
+Set up the root environment file
+cp .env.example .env
+
+Set up the backend environment file
+cp backend/.env.example backend/.env
+
+Set up the frontend environment file
+cp frontend/.env.example frontend/.env.local
+
+
+> [!IMPORTANT]
+> **CORS Fix for Localhost:** By default, Next.js runs on `http://localhost:3000`. Open `backend/.env` and find the `CLIENT_URL` line. Update it to include `localhost` so the browser doesn't block the connection:
+> `CLIENT_URL=http://localhost:3000,http://127.0.0.1:3000`
+
+Step 3: Start the Database Infrastructure
+The backend needs a PostgreSQL database and Redis to run. These are managed via Docker.
+
+
+Start Postgres and Redis in the background
+npm run infra:up
+
+*(This starts Postgres on port 5433 and Redis on 6380 so they don't collide with existing databases you might have).*
+
+Step 4: Prepare the Database
+Once the database is running, you need to create the tables (schema).
+
+
+ Run database migrations to create tables
+npm run db:migrate
+
+Optional: Seed the database with some demo data (like a default demo board)
+npm run db:seed
+
+Step 5: Start the Development Servers
+You need to run the backend and the frontend at the same time. You can do this by opening **two separate terminals** at the root of your project:
+
+**Terminal 1 (Backend):**
+
+npm run dev:backend
+
+
+**Terminal 2 (Frontend):**
+
+npm run dev:frontend
+
+Now, you can open **http://localhost:3000** in your browser, and the app will be fully functional!
+
+
+How to Stop & Teardown
+When you are done working and want to shut everything down cleanly:
+
+1. Go to **Terminal 1** (Backend) and press `Ctrl + C` to stop the backend server.
+2. Go to **Terminal 2** (Frontend) and press `Ctrl + C` to stop the frontend server.
+3. To stop the database and Redis containers running in Docker, run this from the root directory:
+
+npm run infra:down
+
+This cleans up the running containers but keeps your database data saved for the next time you run `npm run infra:up`.
+
+Setting up this in the repository.
+

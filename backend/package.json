@@ -47,6 +47,7 @@
     "compression": "^1.7.5",
     "cron": "^4.4.0",
     "dotenv": "^17.4.2",
+    "drawboard": "file:..",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.2",
     "joi": "^17.13.3",
